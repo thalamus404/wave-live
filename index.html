@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<title>Live-Stand</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;color:#eef5f3}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a2630}
+form{width:min(360px,calc(100vw - 48px));display:grid;gap:12px}h1{margin:0;font-size:24px;font-weight:600}p{margin:0;color:#a9c0c0}
+input{font:inherit;color:inherit;background:#17343d;border:1px solid rgba(190,225,222,.3);border-radius:7px;padding:9px 12px;width:100%;box-sizing:border-box}
+button{font:inherit;font-weight:600;color:#1a0d06;background:#ff7a3d;border:0;border-radius:7px;padding:9px 18px;cursor:pointer;justify-self:start}
+:focus-visible{outline:2px solid #ff7a3d;outline-offset:2px}#fehler{color:#ffb08c}[hidden]{display:none}
+</style>
+</head>
+<body>
+<p id="warten">Wird geöffnet …</p>
+<form id="tor" hidden><h1>Live-Stand</h1><label for="k">Schlüssel</label><input id="k" type="password" autocomplete="current-password" required><p id="fehler" role="alert"></p><button>Öffnen</button></form>
+<script type="module">
+const $ = (i) => document.getElementById(i), zeig = (t = '') => { $('warten').hidden = true; $('tor').hidden = false; $('fehler').textContent = t; $('k').focus(); };
+const db = await new Promise((ok, nein) => { const r = indexedDB.open('wave-live', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => ok(r.result); r.onerror = () => nein(r.error); });
+const lies = () => new Promise((ok) => { const r = db.transaction('s').objectStore('s').get('schluessel'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); });
+const merke = (v) => new Promise((ok) => { const t = db.transaction('s', 'readwrite'); t.objectStore('s').put(v, 'schluessel'); t.oncomplete = ok; });
+const bytes = (t) => { t = t.trim(); t = t.slice(t.lastIndexOf('#') + 1).replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(t), (c) => c.charCodeAt(0)); };
+/** Passt der Schluessel zum Verzeichnis? Gemerkt wird er so, dass ihn kein Skript wieder auslesen kann. */
+async function pruefe(key) { const r = await fetch('stand.bin', { cache: 'no-store' }); if (!r.ok) throw new Error('netz'); const b = await r.arrayBuffer(); await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, key, b.slice(12)); }
+async function hinein(key) {
+  try { await pruefe(key); } catch (e) { return zeig(e.message === 'netz' ? 'Der Live-Stand ist gerade nicht erreichbar.' : 'Dieser Schlüssel passt nicht.'); }
+  if (!navigator.serviceWorker) return zeig('Dieser Browser kann die Seite nicht öffnen (privates Fenster?).');
+  const n = +(sessionStorage.versuch ?? 0); if (n > 2) { sessionStorage.versuch = 0; return zeig('Die Seite ließ sich nicht öffnen. Bitte noch einmal versuchen.'); } sessionStorage.versuch = n + 1;
+  await merke(key); await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }); await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) await Promise.race([new Promise((ok) => navigator.serviceWorker.addEventListener('controllerchange', ok, { once: true })), new Promise((ok) => setTimeout(ok, 1500))]); location.reload();
+}
+const importiere = (t) => crypto.subtle.importKey('raw', bytes(t), 'AES-GCM', false, ['decrypt']);
+$('tor').onsubmit = async (e) => { e.preventDefault(); sessionStorage.versuch = 0; try { await hinein(await importiere($('k').value)); } catch { zeig('Dieser Schlüssel passt nicht.'); } };
+const roh = location.hash.length > 30 ? location.hash : ''; if (roh) history.replaceState(null, '', location.pathname + location.search);
+try { const key = roh ? await importiere(roh) : await lies(); if (key) await hinein(key); else zeig(); } catch { zeig('Dieser Schlüssel passt nicht.'); }
+</script>
+</body>
+</html>
